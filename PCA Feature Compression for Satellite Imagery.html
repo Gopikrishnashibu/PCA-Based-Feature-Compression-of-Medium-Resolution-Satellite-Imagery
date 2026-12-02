@@ -1,0 +1,254 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>PCA Feature Compression for Satellite Imagery</title>
+<style>
+:root{--bg:#f3f5f2;--card:#fff;--tx:#14211c;--mut:#5b6b63;--bd:#d6ddd8;--ac:#0f766e;--ac2:#b45309;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px);color-scheme:light}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#0e1714;--card:#16231f;--tx:#e6efea;--mut:#93a69c;--bd:#2a3b35;--ac:#2dd4bf;--ac2:#fbbf24;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#0e1714;--card:#16231f;--tx:#e6efea;--mut:#93a69c;--bd:#2a3b35;--ac:#2dd4bf;--ac2:#fbbf24;color-scheme:dark}
+*{box-sizing:border-box}html{scroll-padding-top:env(safe-area-inset-top,0px)}
+body{margin:0;background:var(--bg);color:var(--tx);font:16px/1.55 "Source Serif 4",Georgia,"Times New Roman",serif}
+h1,h2,h3,.ui,label,button,select,.num{font-family:"Inter","Segoe UI",system-ui,sans-serif}
+.wrap{max-width:1180px;margin:0 auto;padding:20px 16px 48px}
+header{padding:28px 0 18px;border-bottom:2px solid var(--ac)}
+h1{font-size:clamp(1.6rem,4.2vw,2.6rem);line-height:1.15;margin:0 0 8px;letter-spacing:-.02em}
+header p{margin:0;color:var(--mut);max-width:70ch}
+.meta{margin-top:10px;font:.85rem/1.4 "Inter",system-ui,sans-serif;color:var(--mut)}
+h2{font-size:1.15rem;margin:28px 0 10px}
+.card{background:var(--card);border:1px solid var(--bd);border-radius:10px;padding:14px}
+.controls{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:14px;align-items:end;margin-top:18px}
+label{display:flex;flex-direction:column;gap:4px;font-size:.85rem;color:var(--mut)}
+label b{color:var(--tx);font-weight:600}
+input[type=range]{width:100%;accent-color:var(--ac)}
+select,button{font-size:.95rem;padding:8px 10px;border-radius:8px;border:1px solid var(--bd);background:var(--card);color:var(--tx)}
+button{background:var(--ac);color:#fff;border-color:var(--ac);font-weight:600;cursor:pointer}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]) button{color:#06201b}}
+:focus-visible{outline:3px solid var(--ac2);outline-offset:2px}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin-top:16px}
+.stat{border-left:3px solid var(--ac);padding:4px 10px}
+.stat .num{font-size:1.5rem;font-weight:700;line-height:1.1}
+.stat span{font:.78rem/1.3 "Inter",system-ui,sans-serif;color:var(--mut)}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:14px}
+.grid.wide{grid-template-columns:repeat(auto-fit,minmax(320px,1fr))}
+.card h3{margin:0 0 8px;font-size:.95rem}
+canvas{width:100%;display:block;border-radius:6px;background:var(--bg)}
+canvas.px{image-rendering:pixelated;aspect-ratio:1}
+.cap{font:.8rem/1.4 "Inter",system-ui,sans-serif;color:var(--mut);margin:6px 0 0}
+.tbl{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font:.88rem/1.4 "Inter",system-ui,sans-serif;min-width:480px}
+th,td{text-align:left;padding:7px 8px;border-bottom:1px solid var(--bd)}
+.chip{display:inline-block;width:12px;height:12px;border-radius:3px;margin-right:6px;vertical-align:-1px}
+.steps{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:14px}
+.steps .card p{margin:0;font-size:.93rem}
+footer{margin-top:30px;color:var(--mut);font:.82rem/1.5 "Inter",system-ui,sans-serif}
+@media (prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<div class="wrap">
+<header>
+<h1>PCA-Based Feature Compression of Medium-Resolution Satellite Imagery</h1>
+<p>An unsupervised learning pipeline that compresses spectral-spatial features with PCA, then clusters image patches by land-cover similarity so each group can be sent to super-resolution mapping.</p>
+<div class="meta">CSE 396 Unsupervised Learning · Problem statement SIH26142 · Gopikrishna S · RK3P24TGA23</div>
+</header>
+
+<section class="card controls" aria-label="Pipeline controls">
+<label><span>Patch size: <b id="vP">4×4 px</b></span><select id="P"><option value="4" selected>4×4 px</option><option value="6">6×6 px</option><option value="8">8×8 px</option></select></label>
+<label><span>Variance to keep: <b id="vV">95%</b></span><input id="V" type="range" min="70" max="99" value="95"></label>
+<label><span>Clusters (k): <b id="vK">5</b></span><input id="K" type="range" min="2" max="8" value="5"></label>
+<label><span>Sensor noise: <b id="vN">0.015</b></span><input id="N" type="range" min="0" max="50" value="15"></label>
+<button id="new" type="button">Generate new scene</button>
+</section>
+
+<div class="stats" id="stats" aria-live="polite"></div>
+
+<h2>Imagery and results</h2>
+<div class="grid">
+<div class="card"><h3>Medium-resolution scene (false colour: NIR, Red, Green)</h3><canvas id="cRGB" class="px" width="96" height="96"></canvas><p class="cap">96×96 pixels, 6 bands, blurred to mimic mixed pixels.</p></div>
+<div class="card"><h3>Ground-truth land cover</h3><canvas id="cGT" class="px" width="96" height="96"></canvas><p class="cap" id="gtLeg"></p></div>
+<div class="card"><h3>Patch clusters from PCA scores</h3><canvas id="cCL" class="px" width="24" height="24"></canvas><p class="cap">Each cell is one patch, coloured by cluster.</p></div>
+</div>
+<div class="grid wide" style="margin-top:14px">
+<div class="card"><h3>Explained variance by principal component</h3><canvas id="cScree" width="560" height="320"></canvas><p class="cap">Bars show each component; the line shows cumulative variance. The dashed line marks your target.</p></div>
+<div class="card"><h3>Patches in PC1 vs PC2 space</h3><canvas id="cSc" width="560" height="320"></canvas><p class="cap">Patches of the same land cover sit close together after compression.</p></div>
+</div>
+
+<h2>Cluster summary</h2>
+<div class="card tbl"><table id="tbl"></table></div>
+
+<h2>How it meets the requirements</h2>
+<div class="steps">
+<div class="card"><h3>1. Spectral-spatial features</h3><p>Every patch gets its raw pixel values in six bands (Blue, Green, Red, NIR, SWIR1, SWIR2), band means and standard deviations, NDVI, NDWI, NDBI and edge energy. A 4×4 patch yields 112 features; an 8×8 patch yields 400.</p></div>
+<div class="card"><h3>2. PCA compression</h3><p>Features are standardised, then principal components are found from the covariance matrix by power iteration with deflation. The smallest number of components reaching your variance target is kept, so detail that super-resolution needs is preserved.</p></div>
+<div class="card"><h3>3. Clustering by land cover</h3><p>K-means++ groups patches in the reduced space. Purity against the known land-cover map and the silhouette score show how well the clusters separate before super-resolution runs per group.</p></div>
+</div>
+
+<footer>All computation runs in your browser on a synthetic scene with spectral signatures modelled on water, forest, cropland, urban and bare soil. To use real imagery (Sentinel-2, Landsat), replace the scene generator with your own band arrays; the feature, PCA and clustering code stays the same.</footer>
+</div>
+
+<script>
+const BANDS=['Blue','Green','Red','NIR','SWIR1','SWIR2'];
+const CLS=[{n:'Water',c:'#2563eb',s:[.06,.07,.05,.03,.02,.01]},{n:'Forest',c:'#166534',s:[.03,.06,.04,.40,.18,.08]},{n:'Cropland',c:'#84cc16',s:[.05,.10,.07,.50,.29,.15]},{n:'Urban',c:'#9ca3af',s:[.18,.20,.22,.26,.30,.28]},{n:'Bare soil',c:'#d97706',s:[.20,.26,.32,.38,.45,.40]}];
+const PAL=['#0ea5e9','#f97316','#22c55e','#e11d48','#a855f7','#eab308','#14b8a6','#64748b'];
+const NS=96,$=id=>document.getElementById(id);
+const rgb=h=>[1,3,5].map(i=>parseInt(h.slice(i,i+2),16));
+const css=v=>getComputedStyle(document.documentElement).getPropertyValue(v).trim();
+function rng(a){return()=>{a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296}}
+const gauss=r=>Math.sqrt(-2*Math.log(r()+1e-9))*Math.cos(6.2832*r());
+function vnoise(r,g){const v=Array.from({length:(g+1)*(g+1)},r);return(x,y)=>{const fx=Math.min(x,.999)*g,fy=Math.min(y,.999)*g,i=Math.floor(fx),j=Math.floor(fy);let u=fx-i,w=fy-j;u=u*u*(3-2*u);w=w*w*(3-2*w);const a=v[j*(g+1)+i],b=v[j*(g+1)+i+1],c=v[(j+1)*(g+1)+i],d=v[(j+1)*(g+1)+i+1];return a+(b-a)*u+(c-a)*w+(a-b-c+d)*u*w}}
+
+function makeScene(seed,noise){
+  const r=rng(seed),pts=Array.from({length:18},(_,i)=>({x:r()*NS,y:r()*NS,k:i<5?i:Math.floor(r()*5)}));
+  const n1=vnoise(r,6),n2=vnoise(r,6),tx=vnoise(r,16);
+  const gt=new Uint8Array(NS*NS),raw=new Float32Array(NS*NS*6);
+  for(let y=0;y<NS;y++)for(let x=0;x<NS;x++){
+    const px=x+(n1(x/NS,y/NS)-.5)*22,py=y+(n2(x/NS,y/NS)-.5)*22;let bd=1e9,k=0;
+    for(const p of pts){const d=(p.x-px)**2+(p.y-py)**2;if(d<bd){bd=d;k=p.k}}
+    const i=y*NS+x,t=1+(tx(x/NS,y/NS)-.5)*.3;gt[i]=k;
+    for(let b=0;b<6;b++)raw[i*6+b]=CLS[k].s[b]*t+gauss(r)*noise;
+  }
+  const img=new Float32Array(raw.length);
+  for(let y=0;y<NS;y++)for(let x=0;x<NS;x++)for(let b=0;b<6;b++){let s=0,c=0;
+    for(let dy=-1;dy<=1;dy++)for(let dx=-1;dx<=1;dx++){const xx=x+dx,yy=y+dy;if(xx>=0&&yy>=0&&xx<NS&&yy<NS){s+=raw[(yy*NS+xx)*6+b];c++}}
+    img[(y*NS+x)*6+b]=Math.max(0,s/c)}
+  return{img,gt};
+}
+
+function features(img,gt,P){
+  const g=NS/P,n=g*g,d=P*P*6+16,X=new Float32Array(n*d),lab=new Uint8Array(n),ndvi=new Float32Array(n);
+  for(let py=0;py<g;py++)for(let px=0;px<g;px++){
+    const pi=py*g+px,o=pi*d,m=new Float64Array(6),s2=new Float64Array(6),cnt=[0,0,0,0,0];
+    let nv=0,nw=0,nb=0,ed=0,q=0;
+    for(let y=0;y<P;y++)for(let x=0;x<P;x++){
+      const i=(py*P+y)*NS+px*P+x;cnt[gt[i]]++;
+      for(let b=0;b<6;b++){const v=img[i*6+b];X[o+q++]=v;m[b]+=v;s2[b]+=v*v;if(x>0)ed+=Math.abs(v-img[(i-1)*6+b])}
+      const B=img[i*6],G=img[i*6+1],R=img[i*6+2],N=img[i*6+3],S=img[i*6+4];
+      nv+=(N-R)/(N+R+1e-6);nw+=(G-N)/(G+N+1e-6);nb+=(S-N)/(S+N+1e-6);
+    }
+    const np=P*P;
+    for(let b=0;b<6;b++){const mu=m[b]/np;X[o+q++]=mu}
+    for(let b=0;b<6;b++){const mu=m[b]/np;X[o+q++]=Math.sqrt(Math.max(0,s2[b]/np-mu*mu))}
+    X[o+q++]=nv/np;X[o+q++]=nw/np;X[o+q++]=nb/np;X[o+q++]=ed/np;
+    ndvi[pi]=nv/np;lab[pi]=cnt.indexOf(Math.max(...cnt));
+  }
+  for(let j=0;j<d;j++){let mu=0,v=0;for(let i=0;i<n;i++)mu+=X[i*d+j];mu/=n;for(let i=0;i<n;i++)v+=(X[i*d+j]-mu)**2;const sd=Math.sqrt(v/n)||1;for(let i=0;i<n;i++)X[i*d+j]=(X[i*d+j]-mu)/sd}
+  return{X,n,d,lab,ndvi,g};
+}
+
+function pca(X,n,d,K){
+  const C=new Float64Array(d*d);
+  for(let i=0;i<n;i++){const o=i*d;for(let a=0;a<d;a++){const va=X[o+a];if(!va)continue;for(let b=a;b<d;b++)C[a*d+b]+=va*X[o+b]}}
+  let tr=0;for(let a=0;a<d;a++){for(let b=a;b<d;b++){C[a*d+b]/=(n-1);C[b*d+a]=C[a*d+b]}tr+=C[a*d+a]}
+  const vals=[],vecs=[];
+  for(let k=0;k<K;k++){
+    let v=new Float64Array(d).map((_,j)=>Math.sin(j*12.9898+k*3.1)+1.5),w=new Float64Array(d);
+    for(let it=0;it<80;it++){
+      let nr=0;for(let a=0;a<d;a++){let s=0;for(let b=0;b<d;b++)s+=C[a*d+b]*v[b];w[a]=s;nr+=s*s}
+      nr=Math.sqrt(nr)||1;let df=0;for(let a=0;a<d;a++){const nv=w[a]/nr;df+=Math.abs(nv-v[a]);v[a]=nv}
+      if(df<1e-7)break;
+    }
+    let lam=0;for(let a=0;a<d;a++){let s=0;for(let b=0;b<d;b++)s+=C[a*d+b]*v[b];lam+=v[a]*s}
+    vals.push(lam);vecs.push(Float64Array.from(v));
+    for(let a=0;a<d;a++)for(let b=0;b<d;b++)C[a*d+b]-=lam*v[a]*v[b];
+  }
+  const S=new Float64Array(n*K);
+  for(let i=0;i<n;i++)for(let k=0;k<K;k++){let s=0;for(let a=0;a<d;a++)s+=X[i*d+a]*vecs[k][a];S[i*K+k]=s}
+  return{ratio:vals.map(v=>v/tr),S};
+}
+
+function kmeans(D,n,dim,stride,k,seed){
+  let best=null;
+  for(let rs=0;rs<4;rs++){
+    const r=rng(seed+rs*97),cen=new Float64Array(k*dim),d2=(i,c)=>{let s=0;for(let j=0;j<dim;j++){const t=D[i*stride+j]-cen[c*dim+j];s+=t*t}return s};
+    const f=Math.floor(r()*n);for(let j=0;j<dim;j++)cen[j]=D[f*stride+j];
+    const md=new Float64Array(n).fill(1e18);
+    for(let c=1;c<k;c++){let tot=0;for(let i=0;i<n;i++){md[i]=Math.min(md[i],d2(i,c-1));tot+=md[i]}
+      let t=r()*tot,p=0;for(;p<n-1;p++){t-=md[p];if(t<=0)break}
+      for(let j=0;j<dim;j++)cen[c*dim+j]=D[p*stride+j]}
+    const lab=new Int32Array(n).fill(-1);let inertia=0;
+    for(let it=0;it<40;it++){
+      let ch=false;inertia=0;
+      for(let i=0;i<n;i++){let bc=0,bv=1e18;for(let c=0;c<k;c++){const v=d2(i,c);if(v<bv){bv=v;bc=c}}inertia+=bv;if(lab[i]!==bc){lab[i]=bc;ch=true}}
+      if(!ch)break;
+      const sum=new Float64Array(k*dim),cn=new Int32Array(k);
+      for(let i=0;i<n;i++){cn[lab[i]]++;for(let j=0;j<dim;j++)sum[lab[i]*dim+j]+=D[i*stride+j]}
+      for(let c=0;c<k;c++)if(cn[c])for(let j=0;j<dim;j++)cen[c*dim+j]=sum[c*dim+j]/cn[c];
+    }
+    if(!best||inertia<best.inertia)best={lab,inertia};
+  }
+  return best;
+}
+function silhouette(D,n,dim,stride,lab,k){
+  let tot=0;
+  for(let i=0;i<n;i++){
+    const sum=new Float64Array(k),cn=new Int32Array(k);
+    for(let j=0;j<n;j++){if(i===j)continue;let s=0;for(let q=0;q<dim;q++){const t=D[i*stride+q]-D[j*stride+q];s+=t*t}sum[lab[j]]+=Math.sqrt(s);cn[lab[j]]++}
+    if(!cn[lab[i]])continue;const a=sum[lab[i]]/cn[lab[i]];let b=1e18;
+    for(let c=0;c<k;c++)if(c!==lab[i]&&cn[c])b=Math.min(b,sum[c]/cn[c]);
+    tot+=(b-a)/Math.max(a,b);
+  }
+  return tot/n;
+}
+function purity(lab,gt,n,k){const t=Array.from({length:k},()=>new Int32Array(5));for(let i=0;i<n;i++)t[lab[i]][gt[i]]++;let s=0;t.forEach(r=>s+=Math.max(...r));return{p:s/n,t}}
+
+let scene,seed=7;
+function drawMaps(){
+  const a=$('cRGB').getContext('2d'),b=$('cGT').getContext('2d'),ia=a.createImageData(NS,NS),ib=b.createImageData(NS,NS);
+  for(let i=0;i<NS*NS;i++){
+    const c=rgb(CLS[scene.gt[i]].c);
+    [3,2,1].forEach((band,q)=>ia.data[i*4+q]=Math.min(255,scene.img[i*6+band]*430));
+    ia.data[i*4+3]=255;
+    ib.data[i*4]=c[0];ib.data[i*4+1]=c[1];ib.data[i*4+2]=c[2];ib.data[i*4+3]=255;
+  }
+  a.putImageData(ia,0,0);b.putImageData(ib,0,0);
+  $('gtLeg').innerHTML=CLS.map(c=>`<span class="chip" style="background:${c.c}"></span>${c.n}&nbsp; `).join('');
+}
+function setup(cv){const dpr=Math.min(2,window.devicePixelRatio||1),w=cv.clientWidth||560,h=Math.round(w*.57);cv.width=w*dpr;cv.height=h*dpr;const c=cv.getContext('2d');c.setTransform(dpr,0,0,dpr,0,0);return{c,w,h}}
+function drawScree(ratio,kSel,target){
+  const{c,w,h}=setup($('cScree')),m={l:40,r:12,t:12,b:28},pw=w-m.l-m.r,ph=h-m.t-m.b,K=ratio.length,bw=pw/K;
+  c.clearRect(0,0,w,h);c.font='11px Inter,system-ui,sans-serif';c.fillStyle=css('--mut');c.strokeStyle=css('--bd');
+  for(let t=0;t<=4;t++){const y=m.t+ph*(1-t/4);c.beginPath();c.moveTo(m.l,y);c.lineTo(w-m.r,y);c.stroke();c.fillText(t*25+'%',4,y+4)}
+  let cum=0;const cp=[];
+  ratio.forEach((v,i)=>{cum+=v;cp.push(cum);const x=m.l+i*bw,bh=v*ph;c.fillStyle=i<kSel?css('--ac'):css('--bd');c.fillRect(x+bw*.15,m.t+ph-bh,bw*.7,bh);c.fillStyle=css('--mut');c.fillText('PC'+(i+1),x+bw*.1,h-10)});
+  c.strokeStyle=css('--ac2');c.lineWidth=2;c.beginPath();cp.forEach((v,i)=>{const x=m.l+(i+.5)*bw,y=m.t+ph*(1-v);i?c.lineTo(x,y):c.moveTo(x,y)});c.stroke();
+  c.setLineDash([5,4]);c.lineWidth=1;const ty=m.t+ph*(1-target);c.beginPath();c.moveTo(m.l,ty);c.lineTo(w-m.r,ty);c.stroke();c.setLineDash([]);
+}
+function drawScatter(S,K,lab,n,k){
+  const{c,w,h}=setup($('cSc')),m=24;c.clearRect(0,0,w,h);
+  let x0=1e9,x1=-1e9,y0=1e9,y1=-1e9;for(let i=0;i<n;i++){const x=S[i*K],y=S[i*K+1];x0=Math.min(x0,x);x1=Math.max(x1,x);y0=Math.min(y0,y);y1=Math.max(y1,y)}
+  c.globalAlpha=.75;for(let i=0;i<n;i++){c.fillStyle=PAL[lab[i]];c.beginPath();c.arc(m+(S[i*K]-x0)/(x1-x0||1)*(w-2*m),h-m-(S[i*K+1]-y0)/(y1-y0||1)*(h-2*m),3.2,0,6.283);c.fill()}
+  c.globalAlpha=1;c.fillStyle=css('--mut');c.font='11px Inter,system-ui,sans-serif';c.fillText('PC1 →',w-48,h-6);c.fillText('PC2 ↑',4,12);
+}
+
+function run(){
+  const P=+$('P').value,tv=+$('V').value/100,k=+$('K').value,noise=+$('N').value/1000;
+  $('vP').textContent=P+'×'+P+' px';$('vV').textContent=Math.round(tv*100)+'%';$('vK').textContent=k;$('vN').textContent=noise.toFixed(3);
+  scene=makeScene(seed,noise);drawMaps();
+  const F=features(scene.img,scene.gt,P),n=F.n,d=F.d,K=12;
+  const t0=performance.now(),pc=pca(F.X,n,d,K);
+  let cum=0,kp=K;for(let i=0;i<K;i++){cum+=pc.ratio[i];if(cum>=tv){kp=i+1;break}}
+  const kept=pc.ratio.slice(0,kp).reduce((a,b)=>a+b,0);
+  const tp=performance.now()-t0;
+  const t1=performance.now(),cl=kmeans(pc.S,n,kp,K,k,seed),tPca=performance.now()-t1;
+  const t2=performance.now(),cr=kmeans(F.X,n,d,d,k,seed),tRaw=performance.now()-t2;
+  const sil=silhouette(pc.S,n,kp,K,cl.lab,k),pu=purity(cl.lab,F.lab,n,k),pr=purity(cr.lab,F.lab,n,k);
+  $('stats').innerHTML=[[d+' → '+kp,'feature dimensions'],[(d/kp).toFixed(1)+'×','compression ratio'],[(kept*100).toFixed(1)+'%','variance retained'],[sil.toFixed(2),'silhouette (PCA space)'],[(pu.p*100).toFixed(0)+'%','cluster purity, PCA'],[(pr.p*100).toFixed(0)+'%','cluster purity, raw features'],[(tRaw/Math.max(tPca,.1)).toFixed(0)+'×','faster clustering after PCA']].map(s=>`<div class="stat"><div class="num">${s[0]}</div><span>${s[1]}</span></div>`).join('');
+  const cc=$('cCL'),cx=cc.getContext('2d'),im=cx.createImageData(F.g,F.g);
+  for(let i=0;i<n;i++){const c=rgb(PAL[cl.lab[i]]);im.data[i*4]=c[0];im.data[i*4+1]=c[1];im.data[i*4+2]=c[2];im.data[i*4+3]=255}
+  cc.width=F.g;cc.height=F.g;cx.putImageData(cx.createImageData(F.g,F.g),0,0);cc.getContext('2d').putImageData(im,0,0);
+  drawScree(pc.ratio,kp,tv);drawScatter(pc.S,K,cl.lab,n,k);
+  let rows='<tr><th>Cluster</th><th>Patches</th><th>Dominant land cover</th><th>Purity</th><th>Mean NDVI</th></tr>';
+  for(let c=0;c<k;c++){const cnt=pu.t[c],tot=cnt.reduce((a,b)=>a+b,0);if(!tot)continue;const dm=cnt.indexOf(Math.max(...cnt));let nv=0;for(let i=0;i<n;i++)if(cl.lab[i]===c)nv+=F.ndvi[i];
+    rows+=`<tr><td><span class="chip" style="background:${PAL[c]}"></span>Cluster ${c+1}</td><td>${tot}</td><td>${CLS[dm].n}</td><td>${Math.round(cnt[dm]/tot*100)}%</td><td>${(nv/tot).toFixed(2)}</td></tr>`}
+  $('tbl').innerHTML=rows;
+}
+let to;const sched=()=>{clearTimeout(to);to=setTimeout(run,120)};
+['P','V','K','N'].forEach(id=>$(id).addEventListener('input',sched));
+$('new').addEventListener('click',()=>{seed=Math.floor(Math.random()*9999)+1;run()});
+addEventListener('resize',()=>{clearTimeout(to);to=setTimeout(run,200)});
+run();
+</script>
+</body>
+</html>
